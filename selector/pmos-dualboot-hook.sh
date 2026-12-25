@@ -8,7 +8,12 @@ if [ -x /usr/bin/poco-boot-menu ] && [ -e /dev/dri/card0 ]; then
         SHA_FILE=/sysroot/var/lib/poco/android_boot.sha256
         EXPECTED=<your-android-boot-sha256>
         if [ -f "$SHA_FILE" ]; then
-            EXPECTED=$(awk '{print $1}' "$SHA_FILE")
+            NEW_EXP=$(awk 'NF {print $1; exit}' "$SHA_FILE")
+            case "$NEW_EXP" in
+                [0-9a-fA-F][0-9a-fA-F]*)
+                    [ "${#NEW_EXP}" = 64 ] && EXPECTED="$NEW_EXP"
+                    ;;
+            esac
         fi
         BOOTDEV=
         for e in /sys/class/block/*/uevent; do
