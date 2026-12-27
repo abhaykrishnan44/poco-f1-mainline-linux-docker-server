@@ -63,6 +63,7 @@ All release assets are **secret-free** (no SSH keys, no Wi-Fi passwords, no Andr
 
 - `poco-f1-pmos-installer-twrp.zip` — **all-in-one interactive TWRP installer** (Dual Boot + Single Boot, volume-button chooser, debloated Nura `v26.12`, `poco_display`, and optional **preloaded offline Portainer CE**)
 - `poco-f1-pmos-dashboard-arm64` — standalone prebuilt `poco_display` binary (default login `admin` / `12345`)
+- `poco-dualboot-switcher.apk` — optional root Android app to reboot straight back into Android (bypassing the 5 s boot menu) or switch to postmarketOS
 - `SHA256SUMS.txt` — checksums for every file
 - *(Manual individual assets are available on the [`v2.1-pmos` release](https://github.com/abhaykrishnan44/poco-f1-pmos-docker-server/releases/tag/v2.1-pmos): `poco-f1-nura-v26.12-debloated.zip`, `poco-f1-pmos-boot-single-logo-free.img`, `poco-f1-pmos-boot-single-twrp.zip`, `poco-f1-pmos-boot-menu-arm64`, `poco-f1-pmos-setup.sh`)*
 
@@ -190,7 +191,7 @@ Best if you want to keep Android intact on internal storage and boot postmarketO
 - Connect Wi-Fi on the touchscreen **Wi-Fi** tab (auto-connects last 2 SSIDs via NetworkManager).
 - Open the web dashboard at `http://<phone-ip>/` or `:8080` (default login: **`admin` / `12345`**; change it under **Stats → Account**).
 - Optional: run `sh setup-pmos.sh --install-portainer` (Portainer CE on `:9443` / `:9000`) or `docker run -d -p 9001:9001 --name portainer_agent --restart=always -v /var/run/docker.sock:/var/run/docker.sock -v /var/lib/docker/volumes:/var/lib/docker/volumes -v /:/host portainer/agent:latest` to manage it from an existing Portainer server.
-- **Returning from Android:** hold **Power + Volume Down** for Fastboot and flash `local/pmos-dualboot.img` (or update your Magisk re-arm script to re-arm `pmos-dualboot.img`).
+- **Returning / switching from Android:** install `poco-dualboot-switcher.apk` (uses Magisk `su` + `/data/adb/poco-dualboot/` to reboot straight to Android bypassing the 5 s menu, reboot to postmarketOS, or toggle auto-rearm), or hold **Power + Volume Down** for Fastboot and flash `local/pmos-dualboot.img`.
 
 ---
 
@@ -235,6 +236,7 @@ bash scripts/build-all-in-one-twrp.sh \
 - `scripts/build-pmos-boot-img.sh` — builds logo-free `single` or `dualboot` `boot.img`
 - `scripts/build-twrp-zip.sh` — wraps any `boot.img` into a verified TWRP-flashable ZIP
 - `scripts/build-all-in-one-twrp.sh` — builds the interactive all-in-one TWRP ZIP (Dual/Single Boot + optional offline Portainer CE)
+- `android-app/` & `scripts/build-android-apk.sh` — POCO DualBoot Switcher Android APK (root `su` app to bypass the boot menu or switch OS)
 - `Dockerfile` — ARM64 build for `poco_display`
 - `kernel/`, `rootfs/`, `selector/menu.c`, `selector/init` — legacy Alpine Linux `4.9.337` (NGK) sources kept for reference
 - `HANDOVER.md` & `AGENTS.md` — verified hashes, live state, recovery, and safety rules
