@@ -632,15 +632,15 @@ struct app_state {
     char bat_status[32];
     int charge_limited;
     int charging_to_max;
+    int charge_lim_inited;
 
     /* Detailed Battery & System Stats (Page 2) */
     int bat_mv;
     int bat_ma;
-    int bat_avg_ma;
+    int bat_imax_ma;
     int bat_temp_dc;
     int bat_slate;
     int bat_full_cap;
-    int bat_siop;
     int bat_rechg;
     int usb_online;
     long uptime_s;
@@ -688,6 +688,11 @@ struct app_state {
     int ha_has_token;
     int ha_token_err;
     char cmd_status[128];
+    int cmd_pct;
+    int cmd_err;
+    uint64_t cmd_start_ms;
+    char cmd_line_buf[256];
+    size_t cmd_line_len;
 
     /* Async worker pipes */
     int scan_fd;
@@ -857,6 +862,15 @@ static void enforce_charge_limit(struct app_state *app) {
         app->charging_to_max = 0;
         return;
     }
+    char cur[32];
+    int have_cur = (read_sysfs_str(imax_path, cur, sizeof(cur)) == 0);
+    if (!app->charge_lim_inited) {
+        if (have_cur && atol(cur) <= 100000L) {
+            app->charge_limited = 1;
+            app->charging_to_max = 0;
+        }
+        app->charge_lim_inited = 1;
+    }
     if (app->bat_pct >= CHG_LIMIT_MAX) {
         app->charge_limited = 1;
         app->charging_to_max = 0;
@@ -867,10 +881,11 @@ static void enforce_charge_limit(struct app_state *app) {
     /* Cap USB input at 100 mA while limited so USB stays online while battery coasts down.
      * Only write sysfs when the current value differs to avoid unnecessary PMIC churn. */
     const char *target = app->charge_limited ? "100000" : "1500000";
-    char cur[32];
-    if (read_sysfs_str(imax_path, cur, sizeof(cur)) != 0 || strcmp(cur, target) != 0) {
+    if (!have_cur || strcmp(cur, target) != 0) {
         write_sysfs(imax_path, target);
+        have_cur = (read_sysfs_str(imax_path, cur, sizeof(cur)) == 0);
     }
+    if (have_cur) app->bat_imax_ma = (int)(atol(cur) / 1000L);
     app->bat_slate = app->charge_limited ? 1 : 0;
     app->bat_full_cap = CHG_LIMIT_MAX;
     app->bat_rechg = CHG_LIMIT_MIN;
@@ -953,22 +968,17 @@ static void refresh_sys_stats(struct app_state *app) {
     if (read_sysfs_str("/sys/class/power_supply/battery/current_now", buf, sizeof(buf)) == 0 ||
         read_sysfs_str("/sys/class/power_supply/qcom-battery/current_now", buf, sizeof(buf)) == 0)
         app->bat_ma = (int)(atol(buf) / 1000L);
-    if (read_sysfs_str("/sys/class/power_supply/battery/batt_current_ua_avg", buf, sizeof(buf)) == 0)
-        app->bat_avg_ma = (int)(atol(buf) / 1000L);
     if (read_sysfs_str("/sys/class/power_supply/battery/temp", buf, sizeof(buf)) == 0 ||
         read_sysfs_str("/sys/class/power_supply/qcom-battery/temp", buf, sizeof(buf)) == 0)
         app->bat_temp_dc = atoi(buf);
-    if (read_sysfs_str("/sys/class/power_supply/battery/batt_slate_mode", buf, sizeof(buf)) == 0)
-        app->bat_slate = atoi(buf);
-    if (read_sysfs_str("/sys/class/power_supply/battery/batt_full_capacity", buf, sizeof(buf)) == 0)
-        app->bat_full_cap = atoi(buf);
-    if (read_sysfs_str("/sys/class/power_supply/battery/siop_level", buf, sizeof(buf)) == 0)
-        app->bat_siop = atoi(buf);
-    if (read_sysfs_str("/sys/class/power_supply/battery/batt_soc_rechg", buf, sizeof(buf)) == 0)
-        app->bat_rechg = atoi(buf);
-    if (read_sysfs_str("/sys/class/power_supply/usb/online", buf, sizeof(buf)) == 0 ||
-        read_sysfs_str("/sys/class/power_supply/pmi8998-charger/online", buf, sizeof(buf)) == 0)
+    if (read_sysfs_str("/sys/class/power_supply/pmi8998-charger/current_max", buf, sizeof(buf)) == 0)
+        app->bat_imax_ma = (int)(atol(buf) / 1000L);
+    if (read_sysfs_str("/sys/class/power_supply/pmi8998-charger/online", buf, sizeof(buf)) == 0 ||
+        read_sysfs_str("/sys/class/power_supply/usb/online", buf, sizeof(buf)) == 0)
         app->usb_online = atoi(buf);
+    app->bat_slate = app->charge_limited ? 1 : 0;
+    app->bat_full_cap = CHG_LIMIT_MAX;
+    app->bat_rechg = CHG_LIMIT_MIN;
 
     struct sysinfo si;
     if (sysinfo(&si) == 0) app->uptime_s = si.uptime;
@@ -1225,6 +1235,7 @@ static void refresh_net_status(struct app_state *app) {
 
     int prev_bat = app->bat_pct;
     int prev_lim = app->charge_limited;
+    int prev_usb = app->usb_online;
     char prev_bstat[32];
     snprintf(prev_bstat, sizeof(prev_bstat), "%s", app->bat_status);
 
@@ -1244,6 +1255,10 @@ static void refresh_net_status(struct app_state *app) {
     } else {
         app->bat_status[0] = '\0';
     }
+    if (read_sysfs_str("/sys/class/power_supply/pmi8998-charger/online", bbuf, sizeof(bbuf)) == 0 ||
+        read_sysfs_str("/sys/class/power_supply/usb/online", bbuf, sizeof(bbuf)) == 0) {
+        app->usb_online = atoi(bbuf);
+    }
 
     enforce_charge_limit(app);
     if (app->page == PAGE_STATS || app->page == PAGE_HA) {
@@ -1252,6 +1267,7 @@ static void refresh_net_status(struct app_state *app) {
 
     if (prev_conn != app->is_connected || strcmp(prev_ssid, app->connected_ssid) != 0 ||
         prev_bat != app->bat_pct || prev_lim != app->charge_limited ||
+        prev_usb != app->usb_online ||
         strcmp(prev_bstat, app->bat_status) != 0 || app->page == PAGE_STATS) {
         app->dirty = 1;
     }
@@ -1452,6 +1468,10 @@ static void start_cmd(struct app_state *app, const char *label, const char *sh_c
     app->cmd_fd = pfd[0];
     app->cmd_pid = pid;
     app->cmd_len = 0;
+    app->cmd_pct = 0;
+    app->cmd_err = 0;
+    app->cmd_start_ms = now_ms();
+    app->cmd_line_len = 0;
     snprintf(app->cmd_status, sizeof(app->cmd_status), "%s...", label);
     app->dirty = 1;
 }
@@ -2647,20 +2667,22 @@ static void render_page_stats(struct app_state *app) {
     struct drm_state *st = &app->drm;
     char line[128];
 
-    /* Card 1: Battery Health & Bypass Charge Control */
+    /* Card 1: Battery Health & Charge Limit Control */
     fill_round_rect(st, 36, 218, 1008, 330, 20, COL_CARD);
     stroke_round_rect(st, 36, 218, 1008, 330, 20, 2, COL_BORDER);
     draw_text_clipped(st, 62, 234, "BATTERY STATUS", 3, COL_ACCENT, 956);
 
-    const char *mode_desc = app->bat_status[0] ? app->bat_status : "Unknown";
-    uint32_t mode_col = COL_TEXT;
+    const char *mode_desc = (app->usb_online && app->charge_limited)
+                            ? "Limited (coasting to 50%)"
+                            : (app->bat_status[0] ? app->bat_status : "Unknown");
+    uint32_t mode_col = (app->usb_online && app->charge_limited) ? COL_GREEN : COL_TEXT;
     snprintf(line, sizeof(line), "Level: %d%%   Status: %s", app->bat_pct,
              app->bat_status[0] ? app->bat_status : "-");
     draw_text_clipped(st, 62, 274, line, 3, COL_TEXT, 956);
     draw_text_clipped(st, 62, 316, mode_desc, 3, mode_col, 956);
 
-    snprintf(line, sizeof(line), "Voltage: %d mV   |   Current: %d mA (avg %d mA)",
-             app->bat_mv, app->bat_ma, app->bat_avg_ma);
+    snprintf(line, sizeof(line), "Voltage: %d mV   |   Current: %d mA",
+             app->bat_mv, app->bat_ma);
     draw_text_clipped(st, 62, 358, line, 3, COL_TEXT, 956);
 
     snprintf(line, sizeof(line), "Temp: %.1f C   |   USB Power: %s   |   Window: %d-%d%%",
@@ -2668,12 +2690,12 @@ static void render_page_stats(struct app_state *app) {
              CHG_LIMIT_MIN, CHG_LIMIT_MAX);
     draw_text_clipped(st, 62, 400, line, 3, COL_TEXT, 956);
 
-    snprintf(line, sizeof(line), "Limit: %s  |  Cap=%d%%  Resume=%d%%",
-             app->bat_slate ? "ON" : "OFF", app->bat_full_cap, app->bat_rechg);
+    snprintf(line, sizeof(line), "Limit: %s  |  Cap=%d%%  Resume=%d%%  Imax=%d mA",
+             app->charge_limited ? "ON" : "OFF", CHG_LIMIT_MAX, CHG_LIMIT_MIN, app->bat_imax_ma);
     draw_text_clipped(st, 62, 442, line, 3, COL_MUTED, 956);
 
     snprintf(line, sizeof(line), "Charge control: %s",
-             app->charge_limited ? "BYPASS 100mA (coast to 50%)" : "CHARGING (cap at 66%)");
+             app->charge_limited ? "LIMIT 100mA (coast to 50%)" : "CHARGING (cap at 66%)");
     draw_text_clipped(st, 62, 484, line, 3, app->charge_limited ? COL_GREEN : COL_ACCENT, 956);
 
     /* Card 2: System Hardware & OS */
@@ -2751,9 +2773,26 @@ static void render_page_stats(struct app_state *app) {
     }
     draw_text_clipped(st, 62, 1162, line, 3, COL_TEXT, 956);
 
-    snprintf(line, sizeof(line), "Home Asst :8123: %s  |  NetPulse :3000",
-             app->ha_port_up ? "LISTENING" : "Not Listening");
-    draw_text_clipped(st, 62, 1204, line, 3, app->ha_port_up ? COL_GREEN : COL_MUTED, 956);
+    {
+        char svc_line[128] = "Services: Web :80";
+        size_t slen = strlen(svc_line);
+        int any_up = 0;
+        for (int i = 0; i < app->ctr_count && slen + 28 < sizeof(svc_line); i++) {
+            const struct docker_ctr *c = &app->ctrs[i];
+            if (c->host_port <= 0) continue;
+            const char *short_n = strcmp(c->name, "homeassistant") == 0 ? "HA" :
+                                  strcmp(c->name, "portainer_agent") == 0 ? "PAgent" :
+                                  strcmp(c->name, "portainer") == 0 ? "Portainer" :
+                                  strcmp(c->name, "kavita") == 0 ? "Kavita" : c->name;
+            const char *st_s = (strcmp(c->state, "running") == 0)
+                               ? (c->port_up ? "UP" : "START") : "DOWN";
+            if (c->port_up) any_up = 1;
+            int w = snprintf(svc_line + slen, sizeof(svc_line) - slen,
+                             " | %.10s :%d %s", short_n, c->host_port, st_s);
+            if (w > 0) slen += (size_t)w;
+        }
+        draw_text_clipped(st, 62, 1204, svc_line, 3, any_up ? COL_GREEN : COL_MUTED, 956);
+    }
 
     /* Card 4: All Thermal Sensors */
     fill_round_rect(st, 36, 1276, 1008, 792, 20, COL_CARD);
@@ -2997,8 +3036,12 @@ static void render_page_containers(struct app_state *app) {
         if (strcmp(c->name, "homeassistant") == 0) {
             snprintf(line, sizeof(line), "Config: /var/lib/poco/homeassistant (%s)",
                      app->ha_cfg_size[0] ? app->ha_cfg_size : "-");
-        } else if (strcmp(c->name, "netpulse") == 0) {
-            snprintf(line, sizeof(line), "Data: /var/lib/poco/netpulse  |  3 OpenWrt routers");
+        } else if (strcmp(c->name, "kavita") == 0) {
+            snprintf(line, sizeof(line), "Kavita manga & book server");
+        } else if (strcmp(c->name, "portainer") == 0) {
+            snprintf(line, sizeof(line), "Portainer CE Docker web UI");
+        } else if (strcmp(c->name, "portainer_agent") == 0) {
+            snprintf(line, sizeof(line), "Portainer remote management agent");
         } else {
             snprintf(line, sizeof(line), "%s",
                      app->cmd_status[0] ? app->cmd_status : "Tap card to select -> Start / Stop / Restart");
@@ -3058,15 +3101,14 @@ static void render_ui(struct app_state *app) {
     draw_text_clipped(st, 36, 46, "POCO F1 Linux", 4, COL_TEXT, 470);
     draw_text_clipped(st, 36, 88, "10s display timeout", 3, COL_MUTED, 470);
 
-    /* Battery % Pill (24x7 bypass + 50-66% limit) */
+    /* Battery % Pill (50-66% charge limit) */
     char bat_txt[24];
+    int is_lim = (app->usb_online && app->charge_limited);
     int is_chg = (strcmp(app->bat_status, "Charging") == 0);
-    int is_byp = 0;
     int is_full = (strcmp(app->bat_status, "Full") == 0);
     if (app->bat_pct >= 0) {
-        if (is_byp) snprintf(bat_txt, sizeof(bat_txt), "%d%% BYP", app->bat_pct);
+        if (is_lim) snprintf(bat_txt, sizeof(bat_txt), "%d%% LIM", app->bat_pct);
         else if (is_chg) snprintf(bat_txt, sizeof(bat_txt), "%d%% CHG", app->bat_pct);
-        else if (app->charge_limited) snprintf(bat_txt, sizeof(bat_txt), "%d%% LIM", app->bat_pct);
         else if (is_full) snprintf(bat_txt, sizeof(bat_txt), "%d%% FUL", app->bat_pct);
         else snprintf(bat_txt, sizeof(bat_txt), "BAT %d%%", app->bat_pct);
     } else {
@@ -3074,7 +3116,7 @@ static void render_ui(struct app_state *app) {
     }
     uint32_t bat_col = COL_BTN_GRAY;
     if (app->bat_pct >= 0) {
-        if (is_byp || is_chg || app->charge_limited || is_full || app->bat_pct >= 50) bat_col = COL_BTN_GREEN;
+        if (is_lim || is_chg || is_full || app->bat_pct >= 50) bat_col = COL_BTN_GREEN;
         else if (app->bat_pct >= 20) bat_col = 0xFFB45309; /* amber-700 */
         else bat_col = COL_BTN_RED;
     }
@@ -3573,12 +3615,18 @@ static void build_state_json(struct app_state *app, struct strbuf *sb) {
     int sn = load_saved_wifi(saved, MAX_SAVED_WIFI);
 
     const char *bat_mode = "Discharging (Unplugged)";
-    if (app->bat_status[0]) bat_mode = app->bat_status;
+    if (app->usb_online && app->charge_limited) bat_mode = "Limited (coasting to 50%)";
+    else if (app->bat_status[0]) bat_mode = app->bat_status;
+
+    unsigned long long cmd_elapsed_s = (app->cmd_fd >= 0 && app->cmd_start_ms > 0)
+        ? (unsigned long long)((now_ms() - app->cmd_start_ms) / 1000ULL) : 0ULL;
 
     sb_cstr(sb, "{");
     sb_printf(sb, "\"screen_on\":%d,\"active_tab\":%d,", app->drm.is_on ? 1 : 0, (int)app->page);
-    sb_printf(sb, "\"scan_busy\":%d,\"conn_busy\":%d,\"dkr_busy\":%d,\"cmd_busy\":%d,",
-              app->scan_fd >= 0, app->conn_fd >= 0, app->dkr_fd >= 0, app->cmd_fd >= 0);
+    sb_printf(sb, "\"scan_busy\":%d,\"conn_busy\":%d,\"dkr_busy\":%d,\"cmd_busy\":%d,"
+                  "\"cmd_pct\":%d,\"cmd_err\":%d,\"cmd_elapsed_s\":%llu,",
+              app->scan_fd >= 0, app->conn_fd >= 0, app->dkr_fd >= 0, app->cmd_fd >= 0,
+              app->cmd_pct, app->cmd_err, cmd_elapsed_s);
 
     sb_cstr(sb, "\"status_line\":"); sb_json_str(sb, app->status_line);
     sb_cstr(sb, ",\"cmd_status\":"); sb_json_str(sb, app->cmd_status);
@@ -3611,11 +3659,11 @@ static void build_state_json(struct app_state *app, struct strbuf *sb) {
     sb_printf(sb, ",\"bat\":{\"pct\":%d,\"status\":", app->bat_pct);
     sb_json_str(sb, app->bat_status);
     sb_cstr(sb, ",\"mode\":"); sb_json_str(sb, bat_mode);
-    sb_printf(sb, ",\"mv\":%d,\"ma\":%d,\"avg_ma\":%d,\"temp_c\":%.1f,"
-                  "\"usb_online\":%d,\"slate\":%d,\"full_cap\":%d,\"rechg\":%d,\"siop\":%d,"
+    sb_printf(sb, ",\"mv\":%d,\"ma\":%d,\"imax_ma\":%d,\"temp_c\":%.1f,"
+                  "\"usb_online\":%d,\"limited\":%d,\"slate\":%d,\"full_cap\":%d,\"rechg\":%d,"
                   "\"min\":%d,\"max\":%d}",
-              app->bat_mv, app->bat_ma, app->bat_avg_ma, app->bat_temp_dc / 10.0,
-              app->usb_online, app->bat_slate, app->bat_full_cap, app->bat_rechg, app->bat_siop,
+              app->bat_mv, app->bat_ma, app->bat_imax_ma, app->bat_temp_dc / 10.0,
+              app->usb_online, app->charge_limited, app->bat_slate, app->bat_full_cap, app->bat_rechg,
               CHG_LIMIT_MIN, CHG_LIMIT_MAX);
 
     /* System & Storage */
@@ -3732,6 +3780,12 @@ static const char WEB_HTML[] =
 ".tile{background:var(--alt);border:1px solid var(--bdr);border-radius:12px;padding:12px;cursor:pointer}"
 ".tile.on{border-color:var(--grn);background:#16302b}"
 ".mut{color:var(--mut);font-size:13px}.grn-t{color:var(--grn)}.amb-t{color:var(--amb)}.red-t{color:var(--red)}"
+".pbar{margin-top:8px;height:12px;background:var(--bg);border:1px solid var(--bdr);border-radius:999px;overflow:hidden}"
+".pbar-fill{height:100%;width:0;border-radius:999px;transition:width .35s ease}"
+".pbar-fill.run{background:repeating-linear-gradient(-45deg,#2563eb,#2563eb 10px,#38bdf8 10px,#38bdf8 20px);"
+"background-size:28px 28px;animation:pbar-mv .8s linear infinite}"
+".pbar-fill.ok{background:var(--grn)}.pbar-fill.err{background:var(--red)}"
+"@keyframes pbar-mv{from{background-position:0 0}to{background-position:28px 0}}"
 "</style></head><body>"
 "<div id='loginBox' style='display:none;max-width:420px;margin:48px auto'>"
 "<div class='card' style='padding:20px'><h2 style='margin-bottom:4px'>POCO F1 LINUX DASHBOARD</h2>"
@@ -3784,6 +3838,14 @@ static const char WEB_HTML[] =
 "let statsSub=parseInt(localStorage.getItem('poco_stat_sub')||'0',10);if(statsSub!==1)statsSub=0;"
 "let selSsid='';let lastD=null;let authed=false;let cpInit=false;"
 "function esc(s){return String(s==null?'':s).replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]))}"
+"function actionBar(d){const st=esc(d.cmd_status||'Ready');"
+"const pct=(typeof d.cmd_pct==='number'&&d.cmd_pct>=0)?Math.min(100,Math.max(0,d.cmd_pct)):-1;"
+"const cls=d.cmd_busy?'run':(d.cmd_err?'err':(pct>=100?'ok':''));"
+"const w=d.cmd_busy?Math.max(8,pct>=0?pct:8):(pct>=0?pct:0);"
+"const el=(d.cmd_busy&&d.cmd_elapsed_s>0)?` (${d.cmd_elapsed_s}s)`:'';"
+"const bar=(d.cmd_busy||pct>=0||d.cmd_err)?`<div class='pbar'><div class='pbar-fill ${cls}' style='width:${d.cmd_err&&w<10?100:w}%'></div></div>`:'';"
+"const tx=d.cmd_busy?`<span class='amb-t'>${st}${pct>=0?' ['+pct+'%]':''}${el}</span>`:(d.cmd_err?`<span class='red-t'>${st}</span>`:`<span class='${pct>=100?'grn-t':'mut'}'>${st}</span>`);"
+"return `<div><b>Action:</b> ${tx}${bar}</div>`;}"
 "function showLogin(msg){authed=false;document.getElementById('appBox').style.display='none';document.getElementById('loginBox').style.display='block';if(msg!=null)document.getElementById('lerr').textContent=msg;loadPubServices();}"
 "async function loadPubServices(){const el=document.getElementById('loginLinks');if(!el)return;"
 "try{const r=await fetch('/api/services');if(!r.ok)return;const j=await r.json();"
@@ -3791,7 +3853,7 @@ static const char WEB_HTML[] =
 "const host=lan||location.hostname||'172.16.42.1';"
 "const sv=(j.svcs&&j.svcs.length)?j.svcs:[];"
 "if(!sv.length&&!authed){setTimeout(loadPubServices,1200);return;}"
-"el.innerHTML=sv.map(s=>{const n=s.name==='homeassistant'?'Home Assistant':(s.name==='netpulse'?'NetPulse':s.name);"
+"el.innerHTML=sv.map(s=>{const n=s.name==='homeassistant'?'Home Assistant':(s.name==='kavita'?'Kavita':(s.name==='portainer'?'Portainer':(s.name==='portainer_agent'?'Portainer Agent':s.name)));"
 "const tag=lan?('Open (LAN :'+s.port+')'):('Open (:'+s.port+')');"
 "return `<a class='btn blu' style='flex:1 1 130px;text-align:center;padding:10px 12px' href='http://${esc(host)}:${s.port}'><div>${esc(n)}</div><div style='font-size:11px;font-weight:500;opacity:.9'>${tag}</div></a>`;"
 "}).join('');}catch(e){}}"
@@ -3827,9 +3889,11 @@ static const char WEB_HTML[] =
 "function connWifi(){const s=document.getElementById('wssid').value.trim();"
 "const p=document.getElementById('wpass').value;if(!s)return;act('wifi_connect',{ssid:s,pass:p})}"
 "function render(d){lastD=d;"
-"const bp=document.getElementById('batp');bp.textContent=d.bat.pct+'% '+(d.bat.status==='Not charging'?'BYP':(d.bat.status==='Charging'?'CHG':'BAT'));"
-"bp.className='pill '+(d.bat.status==='Not charging'||d.bat.status==='Charging'?'grn':'amb');"
-"const wp=document.getElementById('wifip');wp.textContent=d.wifi.connected?('CONNECTED '+d.wifi.ssid):(d.wifi.failover?('USB LAN '+(d.wifi.lan_ip||'<wlan0-ip>')):(d.wifi.disabled?'WIFI OFF':(d.conn_busy?'CONNECTING':'OFFLINE')));"
+"const bp=document.getElementById('batp');"
+"const isLim=!!(d.bat.usb_online&&d.bat.limited);"
+"bp.textContent=d.bat.pct+'% '+(isLim?'LIM':(d.bat.status==='Charging'?'CHG':(d.bat.status==='Full'?'FUL':'BAT')));"
+"bp.className='pill '+(isLim||d.bat.status==='Charging'||d.bat.status==='Full'||d.bat.pct>=50?'grn':(d.bat.pct>=20?'amb':''));"
+"const wp=document.getElementById('wifip');wp.textContent=d.wifi.connected?('CONNECTED '+d.wifi.ssid):(d.wifi.failover?('USB LAN '+(d.wifi.lan_ip||d.wifi.usb_ip||'')):(d.wifi.disabled?'WIFI OFF':(d.conn_busy?'CONNECTING':'OFFLINE')));"
 "wp.className='pill '+(d.wifi.connected||d.wifi.failover?'grn':(d.wifi.disabled?'amb':(d.conn_busy?'blu':'')));"
 "document.getElementById('scrbtn').textContent='Screen: '+(d.screen_on?'ON':'OFF');"
 "document.getElementById('sub').textContent=d.sys.host+' | '+d.sys.time+'';"
@@ -3862,10 +3926,10 @@ static const char WEB_HTML[] =
 "if(statsSub===0){document.getElementById('p1s').innerHTML="
 "`<div class='card'><h2>BATTERY STATUS</h2><div class='kv'>"
 "<div><b>Level:</b> ${b.pct}% (${esc(b.status)})</div><div><b>Mode:</b> <span class='grn-t'>${esc(b.mode)}</span></div>"
-"<div><b>Voltage / Current:</b> ${b.mv} mV | ${b.ma} mA (avg ${b.avg_ma} mA)</div>"
+"<div><b>Voltage / Current:</b> ${b.mv} mV | ${b.ma} mA | Imax ${b.imax_ma} mA</div>"
 "<div><b>Temp / USB:</b> ${b.temp_c.toFixed(1)} °C | USB ${b.usb_online?'ONLINE':'OFFLINE'}</div>"
 "<div><b>Window:</b> ${b.min}-${b.max}%</div>"
-"<div><b>Charge limit:</b> ${b.slate?'ON (100mA bypass)':'OFF (charging)'} | ${b.min}-${b.max}%</div></div></div>"
+"<div><b>Charge limit:</b> ${b.limited?'ON (100mA limit, coast to '+b.min+'%)':'OFF (1500mA normal)'} | ${b.min}-${b.max}%</div></div></div>"
 "<div class='card'><h2>SYSTEM & HARDWARE</h2><div class='kv'>"
 "<div><b>Host / Kernel:</b> ${esc(s.host)} / ${esc(s.kernel)}</div>"
 "<div><b>Time:</b> ${esc(s.time)}</div>"
@@ -3882,7 +3946,18 @@ static const char WEB_HTML[] =
 "<div><b>RAM /run tmpfs:</b> ${s.fs_run_used} / ${s.fs_run_tot} MB</div>"
 "<div><b>Network Mode:</b> ${d.wifi.connected?('Wi-Fi wlan0 ('+esc(d.wifi.ssid)+' '+esc(d.wifi.ip)+')'):(d.wifi.failover?('USB LAN ('+esc(d.wifi.lan_ip)+' via usb0)'):(d.wifi.disabled?'Wi-Fi OFF':'Disconnected'))}</div>"
 "<div><b>USB (usb0):</b> ${esc(d.wifi.usb_ip||'usb0')} (${d.wifi.usb_carrier?'LINK UP':'NO CARRIER'})</div>"
-"<div><b>Services:</b> HA :8123 (${d.ha.port_up?'UP':'DOWN'}) | NetPulse <a class='btn blu' style='padding:2px 8px;font-size:12px' href='http://${esc(d.wifi.lan_ip||d.wifi.ip||location.hostname||'<wlan0-ip>')}:3000' target='_blank'>:3000</a> | Web :80</div></div></div>"
+"<div><b>Services:</b> ${(() => {"
+"const h=d.wifi.lan_ip||d.wifi.ip||location.hostname||d.wifi.usb_ip||'';"
+"const svcs=(d.docker.ctrs||[]).filter(c=>c.port>0).map(c=>{"
+"const lbl=c.name==='homeassistant'?'HA':(c.name==='kavita'?'Kavita':(c.name==='portainer'?'Portainer':(c.name==='portainer_agent'?'PAgent':c.name)));"
+"const run=c.state==='running';const st=run?(c.port_up?'UP':'STARTING'):'DOWN';"
+"const pc=run?(c.port_up?'grn':'amb'):'';"
+"const scheme=(c.port===9443||c.port===9001)?'https':'http';"
+"return `<a class='pill ${pc}' style='text-decoration:none;color:inherit;padding:2px 8px;font-size:12px' href='${scheme}://${esc(h)}:${c.port}' target='_blank'>${esc(lbl)} :${c.port} ${st}</a>`;"
+"});"
+"svcs.push(`<span class='pill grn' style='padding:2px 8px;font-size:12px'>Web :80 UP</span>`);"
+"return svcs.join(' ');"
+"})()}</div></div></div>"
 "<div class='card'><h2>THERMAL SENSORS (${(s.therms||[]).length})</h2><div class='kv'>"
 "${(s.therms||[]).map(t=>`<div><b>${esc(t.name)}:</b> <span class='${t.c>=60?'red-t':(t.c>=45?'amb-t':'grn-t')}'>${t.c.toFixed(1)} °C</span></div>`).join('')||'<div class=mut>No sensors</div>'}"
 "</div></div>`}"
@@ -3903,22 +3978,25 @@ static const char WEB_HTML[] =
 "`<div class='card'><h2>DOCKER ENGINE</h2><div class='kv'>"
 "<div><b>Engine:</b> ${k.up?esc(k.ver):'Offline'}</div>"
 "<div><b>Disk /var/lib/docker:</b> ${d.sys.fs_dkr_used} / ${d.sys.fs_dkr_tot} MB</div>"
-"<div><b>Action:</b> ${esc(d.cmd_status||'Ready')}</div></div>"
+"${actionBar(d)}</div>"
 "<div class='row'><button class='blu' onclick='act(\"dkr_refresh\")'>Refresh</button></div></div>"
 "<div class='card'><h2>CONTAINERS (${k.ctrs.length})</h2><div class='list'>${ctrs}</div></div>"
 "<div class='card'><h2>PULLED IMAGES (${k.imgs.length})</h2><div class='list'>${imgs||'<div class=mut>None</div>'}</div></div>`"
 "}else{"
 "const k=d.docker,h=d.ha;"
 "let cards=k.ctrs.map(c=>{"
-"const up=c.name==='homeassistant'?'HOME ASSISTANT':c.name.toUpperCase();"
+"const up=c.name==='homeassistant'?'HOME ASSISTANT':(c.name==='kavita'?'KAVITA':(c.name==='portainer'?'PORTAINER CE':(c.name==='portainer_agent'?'PORTAINER AGENT':c.name.toUpperCase())));"
 "const run=c.state==='running';"
 "const hdr=run?(c.port?(c.port_up?`${up} ONLINE (:${c.port})`:`${up} STARTING (:${c.port})`):`${up} RUNNING`):`${up} STOPPED`;"
-"const lanHost=d.wifi.lan_ip||d.wifi.ip||'<wlan0-ip>';"
-"const lanUrl=c.port?('http://'+lanHost+':'+c.port):'';"
-"const usbUrl=(c.port&&d.wifi.usb_ip&&location.hostname===d.wifi.usb_ip)?('http://'+d.wifi.usb_ip+':'+c.port):'';"
+"const lanHost=d.wifi.lan_ip||d.wifi.ip||location.hostname||d.wifi.usb_ip||'';"
+"const scheme=(c.port===9443||c.port===9001)?'https':'http';"
+"const lanUrl=c.port?`${scheme}://${lanHost}:${c.port}`:'';"
+"const usbUrl=(c.port&&d.wifi.usb_ip&&location.hostname===d.wifi.usb_ip)?`${scheme}://${d.wifi.usb_ip}:${c.port}`:'';"
 "let cfg='';"
 "if(c.name==='homeassistant')cfg=`<div><b>Config (/var/lib/poco/homeassistant):</b> ${esc(h.cfg_size||'-')}</div>`;"
-"else if(c.name==='netpulse')cfg=`<div><b>Data (/var/lib/poco/netpulse):</b> OpenWrt Monitor</div>`;"
+"else if(c.name==='kavita')cfg=`<div><b>Type:</b> Manga &amp; Book Reader</div>`;"
+"else if(c.name==='portainer')cfg=`<div><b>Type:</b> Docker Management Web UI</div>`;"
+"else if(c.name==='portainer_agent')cfg=`<div><b>Type:</b> Remote Portainer Agent</div>`;"
 "const actBtns=run"
 "?`<button class='red' onclick='act(\"dkr_stop\",{name:${JSON.stringify(c.name)}})' ${d.cmd_busy?'disabled':''}>Stop</button>"
 "<button class='blu' onclick='act(\"dkr_restart\",{name:${JSON.stringify(c.name)}})' ${d.cmd_busy?'disabled':''}>Restart</button>`"
@@ -3935,10 +4013,12 @@ static const char WEB_HTML[] =
 "}).join('');"
 "if(!cards)cards=\"<div class='card'><div class='mut'>No Docker containers found.</div></div>\";"
 "document.getElementById('p3').innerHTML=`<div class='card' style='padding:10px 14px'><div class='kv'>"
-"<div><b>Action:</b> <span class='${d.cmd_busy?'amb-t':'mut'}'>${esc(d.cmd_status||'Ready')}</span></div></div></div>`+cards;"
+"${actionBar(d)}</div></div>`+cards;"
 "}}"
-"async function poll(force){if(!authed&&!force)return;try{const r=await fetch('/api/state');if(r.status===401){showLogin('');return;}if(r.ok){showApp();render(await r.json());}}catch(e){}}"
-"setTab(curTab);setStatsSub(statsSub);poll(true);setInterval(()=>poll(false),2500);</script></body></html>";
+"let pollTimer=null;"
+"function schedulePoll(ms){if(pollTimer)clearTimeout(pollTimer);pollTimer=setTimeout(()=>poll(false),ms);}"
+"async function poll(force){if(!authed&&!force){schedulePoll(2500);return;}let nextMs=2500;try{const r=await fetch('/api/state');if(r.status===401){showLogin('');schedulePoll(2500);return;}if(r.ok){const d=await r.json();showApp();render(d);if(d.cmd_busy)nextMs=900;}}catch(e){}schedulePoll(nextMs);}"
+"setTab(curTab);setStatsSub(statsSub);poll(true);</script></body></html>";
 
 /* ---------------- Web Dashboard Auth (SHA-256 + Session Cookie) ---------------- */
 
@@ -4519,7 +4599,7 @@ static void handle_web_request(struct app_state *app, struct web_client *c, uint
             char cname[64] = {0};
             form_get_param(body, "name", cname, sizeof(cname));
             if (is_safe_ident(cname, sizeof(cname) - 1)) {
-                char cmd[320];
+                char cmd[640];
                 if (strcmp(act, "dkr_start") == 0) {
                     snprintf(cmd, sizeof(cmd), "docker start '%s' 2>&1 && echo 'Started %s'", cname, cname);
                     start_cmd(app, "Starting container", cmd);
@@ -4533,10 +4613,15 @@ static void handle_web_request(struct app_state *app, struct web_client *c, uint
                     char lbl[96];
                     snprintf(lbl, sizeof(lbl), "Updating %s", cname);
                     snprintf(cmd, sizeof(cmd),
+                             "echo '[10%%] Inspecting image for %s...'; "
                              "IMG=$(docker inspect --format '{{.Config.Image}}' '%s' 2>/dev/null); "
-                             "[ -n \"$IMG\" ] || { echo 'Container %s not found'; exit 1; }; "
-                             "case \"$IMG\" in netpulse:*) echo \"Local ARM64 build ($IMG)\";; *) docker pull \"$IMG\" 2>&1;; esac",
-                             cname, cname);
+                             "[ -n \"$IMG\" ] || { echo 'ERR Container %s not found'; exit 1; }; "
+                             "echo \"[25%%] Pulling $IMG...\"; "
+                             "docker pull \"$IMG\" 2>&1 || { echo \"ERR Pull failed for $IMG\"; exit 1; }; "
+                             "echo '[90%%] Verifying image...'; "
+                             "docker image inspect \"$IMG\" >/dev/null 2>&1 || { echo 'ERR Verify failed'; exit 1; }; "
+                             "echo \"[100%%] Updated image $IMG\"",
+                             cname, cname, cname);
                     start_cmd(app, lbl, cmd);
                 }
             }
@@ -4617,6 +4702,7 @@ int main(int argc, char **argv) {
     app.conn_fd = -1;
     app.dkr_fd = -1;
     app.cmd_fd = -1;
+    app.cmd_pct = -1;
     app.touch_fd = -1;
     app.web_listen_fd = -1;
     app.web_alt_fd = -1;
@@ -5054,26 +5140,67 @@ int main(int argc, char **argv) {
                     memcpy(app.cmd_buf + app.cmd_len, tmp, (size_t)n);
                     app.cmd_len += (size_t)n;
                 }
+                for (ssize_t k = 0; k < n; k++) {
+                    char ch = tmp[k];
+                    if (ch == '\n' || ch == '\r') {
+                        if (app.cmd_line_len > 0) {
+                            app.cmd_line_buf[app.cmd_line_len] = '\0';
+                            char *ln = app.cmd_line_buf;
+                            while (*ln == ' ' || *ln == '\t') ln++;
+                            int pct = -1;
+                            char *endp = NULL;
+                            if (ln[0] == '[') {
+                                long v = strtol(ln + 1, &endp, 10);
+                                if (endp > ln + 1 && endp[0] == '%' && endp[1] == ']' && v >= 0 && v <= 100) {
+                                    pct = (int)v;
+                                    ln = endp + 2;
+                                    while (*ln == ' ' || *ln == '\t') ln++;
+                                }
+                            }
+                            if (pct >= 0) {
+                                app.cmd_pct = pct;
+                                app.dirty = 1;
+                            }
+                            if (ln[0]) {
+                                snprintf(app.cmd_status, sizeof(app.cmd_status), "%.127s", ln);
+                                app.dirty = 1;
+                            }
+                            app.cmd_line_len = 0;
+                        }
+                    } else if (app.cmd_line_len + 1 < sizeof(app.cmd_line_buf)) {
+                        app.cmd_line_buf[app.cmd_line_len++] = ch;
+                    }
+                }
             }
             if (n == 0 || (pfds[cmd_pidx].revents & POLLHUP)) {
                 close(app.cmd_fd);
                 app.cmd_fd = -1;
+                int wstat = 0;
+                int failed = 0;
                 if (app.cmd_pid > 0) {
-                    waitpid(app.cmd_pid, NULL, 0);
+                    if (waitpid(app.cmd_pid, &wstat, 0) > 0) {
+                        failed = !(WIFEXITED(wstat) && WEXITSTATUS(wstat) == 0);
+                    }
                     app.cmd_pid = 0;
                 }
-                app.cmd_buf[app.cmd_len] = '\0';
-                /* Keep last non-empty line for status display */
-                char *last = app.cmd_buf;
-                char *p = app.cmd_buf;
-                while (*p) {
-                    if (*p == '\n' || *p == '\r') {
-                        *p = '\0';
-                        if (p[1] && p[1] != '\n' && p[1] != '\r') last = p + 1;
+                if (app.cmd_line_len > 0) {
+                    app.cmd_line_buf[app.cmd_line_len] = '\0';
+                    char *ln = app.cmd_line_buf;
+                    while (*ln == ' ' || *ln == '\t') ln++;
+                    if (ln[0] == '[') {
+                        char *endp = NULL;
+                        long v = strtol(ln + 1, &endp, 10);
+                        if (endp > ln + 1 && endp[0] == '%' && endp[1] == ']' && v >= 0 && v <= 100) {
+                            app.cmd_pct = (int)v;
+                            ln = endp + 2;
+                            while (*ln == ' ' || *ln == '\t') ln++;
+                        }
                     }
-                    p++;
+                    if (ln[0]) snprintf(app.cmd_status, sizeof(app.cmd_status), "%.127s", ln);
+                    app.cmd_line_len = 0;
                 }
-                if (last[0]) snprintf(app.cmd_status, sizeof(app.cmd_status), "%.127s", last);
+                app.cmd_err = failed;
+                if (!failed) app.cmd_pct = 100;
                 refresh_net_status(&app);
                 refresh_sys_stats(&app);
                 start_dkr_poll(&app);

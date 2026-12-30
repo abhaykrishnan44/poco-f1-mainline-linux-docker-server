@@ -113,8 +113,13 @@ Storage=volatile
 RuntimeMaxUse=16M
 EOF
 
-mkdir -p /var/lib/poco /opt/docker
+mkdir -p /var/lib/poco /opt/docker /var/lib/docker/tmp /etc/systemd/system/docker.service.d
 chmod 700 /var/lib/poco
+
+cat > /etc/systemd/system/docker.service.d/10-tmpdir.conf << 'EOF'
+[Service]
+Environment=DOCKER_TMPDIR=/var/lib/docker/tmp
+EOF
 
 cat > /usr/bin/poco-reboot-android << 'EOF'
 #!/bin/sh
