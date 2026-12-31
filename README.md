@@ -1,4 +1,4 @@
-# POCO F1 postmarketOS Docker Server (`poco-f1-pmos-docker-server`)
+# POCO F1 Mainline Linux Docker Server (`poco-f1-mainline-linux-docker-server`)
 
 Turn a **POCO F1 (`beryllium`, Tianma panel / `nt36672a-ts`)** into a low-power, always-on **Docker container server** running a debloated **postmarketOS / Nura `v26.12` (`7.1.0-rc1-sdm845`, `systemd`, `cgroup v2`)** build — with optional **Dual Boot (Android kept intact on internal storage)** and optional **preloaded offline Portainer CE**.
 
@@ -37,7 +37,7 @@ Choose whichever setup fits your phone:
 
 ## Easiest Method: One-ZIP Interactive TWRP Installer (Recommended for Beginners)
 
-Download **`poco-f1-pmos-installer-twrp.zip`** from [GitHub Releases](https://github.com/abhaykrishnan44/poco-f1-pmos-docker-server/releases/latest) — **no computer commands needed**:
+Download **`poco-f1-pmos-installer-twrp.zip`** from [GitHub Releases](https://github.com/abhaykrishnan44/poco-f1-mainline-linux-docker-server/releases/latest) — **no computer commands needed**:
 
 1. Copy **`poco-f1-pmos-installer-twrp.zip`** to your POCO F1 (or microSD card).
 2. Boot into **TWRP** (**Power + Volume Up**), tap **Install**, select `poco-f1-pmos-installer-twrp.zip`, and swipe to flash.
@@ -57,7 +57,7 @@ Download **`poco-f1-pmos-installer-twrp.zip`** from [GitHub Releases](https://gi
 
 ---
 
-## Downloads (from [GitHub Releases](https://github.com/abhaykrishnan44/poco-f1-pmos-docker-server/releases/latest))
+## Downloads (from [GitHub Releases](https://github.com/abhaykrishnan44/poco-f1-mainline-linux-docker-server/releases/latest))
 
 All release assets are **secret-free** (no SSH keys, no Wi-Fi passwords, no Android boot backups, no personal data):
 
@@ -65,7 +65,7 @@ All release assets are **secret-free** (no SSH keys, no Wi-Fi passwords, no Andr
 - `poco-f1-pmos-dashboard-arm64` — standalone prebuilt `poco_display` binary (default login `admin` / `12345`)
 - `poco-dualboot-switcher.apk` — optional root Android app to reboot straight back into Android (bypassing the 5 s boot menu) or switch to postmarketOS
 - `SHA256SUMS.txt` — checksums for every file
-- *(Manual individual assets are available on the [`v2.1-pmos` release](https://github.com/abhaykrishnan44/poco-f1-pmos-docker-server/releases/tag/v2.1-pmos): `poco-f1-nura-v26.12-debloated.zip`, `poco-f1-pmos-boot-single-logo-free.img`, `poco-f1-pmos-boot-single-twrp.zip`, `poco-f1-pmos-boot-menu-arm64`, `poco-f1-pmos-setup.sh`)*
+- *(Manual individual assets are available on the [`v2.1-pmos` release](https://github.com/abhaykrishnan44/poco-f1-mainline-linux-docker-server/releases/tag/v2.1-pmos): `poco-f1-nura-v26.12-debloated.zip`, `poco-f1-pmos-boot-single-logo-free.img`, `poco-f1-pmos-boot-single-twrp.zip`, `poco-f1-pmos-boot-menu-arm64`, `poco-f1-pmos-setup.sh`)*
 
 ---
 
