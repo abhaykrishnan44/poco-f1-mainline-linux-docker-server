@@ -64,6 +64,37 @@ Download **`poco-f1-pmos-installer-twrp.zip`** from [GitHub Releases](https://gi
 
 ---
 
+## Web Dashboard (`poco_display`)
+
+The built-in **single-binary C dashboard** serves both the phone's DRM touchscreen and a responsive Web UI on **`http://<phone-ip>/`** (and **`:8080`**) with SHA-256 session authentication, default login **`admin` / `12345`**, and live polling (`2.5 s` idle, `900 ms` during active Docker/system actions).
+
+| Tab | What it controls |
+|---|---|
+| **Login** | Session login + dynamic quick-launch buttons for every running container with a published port |
+| **1 Wi-Fi** | NetworkManager scan/connect/disconnect, last-2-SSID auto-connect, Wi-Fi ON/OFF toggle, and `usb0` link status |
+| **2 Stats** | Battery pill (`58% LIM` when capped at `100 mA` in the `50–66%` window), live `Imax` & voltage/current, CPU/RAM/storage, NTP sync, dynamic **`Services:`** pills, thermal sensors, and **Change Password** subtab |
+| **3 Docker** | Docker engine info, live striped update progress bar (`Action:`), container Start/Stop/Restart, and pulled image cleanup |
+| **4 Containers** | Per-container cards (`Home Assistant`, `Portainer CE`, `Kavita`, etc.) with live status, CPU/RAM, direct **Open** links, **Update** (with progress bar), Start/Stop/Restart |
+
+*(Sample screenshots below use sanitized placeholder data — `HomeWiFi` and RFC 5737 address `192.0.2.10`.)*
+
+### Login & Quick-Launch
+![Web Dashboard Login](docs/images/webui-login.png)
+
+### 1 Wi-Fi
+![Web Dashboard Wi-Fi Tab](docs/images/webui-wifi.png)
+
+### 2 Stats & Thermals
+![Web Dashboard Stats Tab](docs/images/webui-stats.png)
+
+### 3 Docker (with live update progress bar)
+![Web Dashboard Docker Tab](docs/images/webui-docker.png)
+
+### 4 Containers
+![Web Dashboard Containers Tab](docs/images/webui-containers.png)
+
+---
+
 ## Downloads (from [GitHub Releases](https://github.com/abhaykrishnan44/poco-f1-mainline-linux-docker-server/releases/latest))
 
 All release assets are **secret-free** (no SSH keys, no Wi-Fi passwords, no Android boot backups, no personal data):
@@ -237,7 +268,8 @@ bash scripts/build-all-in-one-twrp.sh \
 ```
 
 ## Repository layout
-- `dashboard/src/poco_display.c` — DRM touchscreen + web dashboard, soft DT2W, `50–66%` bypass charge limit, NetworkManager Wi-Fi, Fastboot & Power Off
+- `dashboard/src/poco_display.c` — DRM touchscreen + web dashboard, soft DT2W, `50–66%` charge limit, NetworkManager Wi-Fi, live update progress bar, Fastboot & Power Off
+- `docs/images/` — sanitized sample Web UI screenshots for `README.md`
 - `selector/menu_pmos.c` & `selector/pmos-dualboot-hook.sh` — native `7.1` 2-option DRM boot menu & initramfs hook
 - `scripts/setup-pmos.sh` — one-shot post-install script (single or dual boot, `--debloat`, `--install-portainer`, `--install-portainer-agent`)
 - `scripts/build-pmos-boot-img.sh` — builds logo-free `single` or `dualboot` `boot.img`
