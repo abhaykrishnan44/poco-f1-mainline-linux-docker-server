@@ -8,7 +8,7 @@ T=$(cd "$(dirname "$0")" && pwd)
 BASE=/data/adb/poco-dualboot
 SERVICE=/data/adb/service.d/poco-selector-rearm.sh
 BOOT=/dev/block/by-name/boot
-ANDROID=<your-android-boot-sha256>
+ANDROID=${ANDROID_BOOT_SHA256:?Set ANDROID_BOOT_SHA256 to your original 64 MiB Android boot.img SHA-256}
 sha() { sha256sum "$1" | awk '{print $1}'; }
 [ "$(id -u)" = 0 ] && [ "$(getprop ro.product.device)" = beryllium ] &&
 [ "$(getprop sys.boot_completed)" = 1 ] && [ -b "$BOOT" ] || exit 1
@@ -28,7 +28,7 @@ chmod 700 "$BASE"
 cp "$T/android.img" "$BASE/android.img"
 cp "$T/selector.img" "$BASE/selector.img"
 chmod 600 "$BASE/"*.img
-sed -e "s|__SELECTOR_SHA__|$SELECTOR|g" -e "s|__SD_ROOT__|$SD|g" \
+sed -e "s|__ANDROID_SHA__|$ANDROID|g" -e "s|__SELECTOR_SHA__|$SELECTOR|g" -e "s|__SD_ROOT__|$SD|g" \
     "$T/rearm-template.sh" > "$SERVICE"
 chmod 700 "$SERVICE"
 sync

@@ -4,7 +4,8 @@ mkdir -p /dev /proc /sys /sd /newroot
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mdev -s
-expected=<your-android-boot-sha256>
+expected=$(awk 'NF {print $1; exit}' /android.sha256 2>/dev/null || true)
+[ "${#expected}" = 64 ] || expected=""
 bootdev=
 for entry in /sys/class/block/*/uevent; do
     if grep -q '^PARTNAME=boot$' "$entry"; then

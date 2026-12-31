@@ -11,7 +11,10 @@ for name in ("original", "kernel", "ramdisk", "output"):
     p.add_argument("--" + name, required=True, type=Path)
 a = p.parse_args()
 original = a.original.read_bytes()
-expected = "<your-android-boot-sha256>"
+import os
+expected = os.environ.get("ANDROID_BOOT_SHA256", "").strip()
+if len(expected) != 64:
+    raise SystemExit("Set ANDROID_BOOT_SHA256 to your original 64 MiB Android boot.img SHA-256")
 if len(original) != 67108864 or hashlib.sha256(original).hexdigest() != expected:
     raise SystemExit("Original boot image does not match the tested device profile")
 ks, _, ss = (struct.unpack_from("<I", original, x)[0] for x in (8, 16, 24))

@@ -6,7 +6,7 @@ if [ -x /usr/bin/poco-boot-menu ] && [ -e /dev/dri/card0 ]; then
     if [ "$choice" = 10 ]; then
         IMG=/sysroot/var/lib/poco/android_boot.img
         SHA_FILE=/sysroot/var/lib/poco/android_boot.sha256
-        EXPECTED=<your-android-boot-sha256>
+        EXPECTED=""
         if [ -f "$SHA_FILE" ]; then
             NEW_EXP=$(awk 'NF {print $1; exit}' "$SHA_FILE")
             case "$NEW_EXP" in
@@ -22,7 +22,7 @@ if [ -x /usr/bin/poco-boot-menu ] && [ -e /dev/dri/card0 ]; then
                 break
             fi
         done
-        if [ -n "$BOOTDEV" ] && [ -b "$BOOTDEV" ] && [ -f "$IMG" ] &&
+        if [ -n "$EXPECTED" ] && [ -n "$BOOTDEV" ] && [ -b "$BOOTDEV" ] && [ -f "$IMG" ] &&
            [ "$(wc -c < "$IMG" | tr -d ' ')" = 67108864 ] &&
            [ "$(sha256sum "$IMG" | awk '{print $1}')" = "$EXPECTED" ]; then
             echo "[poco-dualboot] switching boot partition to Android..." > /dev/kmsg

@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
-expected=<your-android-boot-sha256>
+base=/mnt/poco-sd/poco-f1-alpine
+expected=$(awk 'NF {print $1; exit}' "$base/android_boot.sha256" 2>/dev/null || true)
+[ "${#expected}" = 64 ] || { echo "Missing valid android_boot.sha256"; exit 1; }
 bootdev=
 for entry in /sys/class/block/*/uevent; do
     if grep -q '^PARTNAME=boot$' "$entry"; then

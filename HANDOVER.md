@@ -10,7 +10,7 @@
   - Logo-free / splash-free cmdline: `vt.global_cursor_default=0 loglevel=3 quiet logo.nologo console=ttyMSM0,115200 pmos_boot_uuid=952d6053-a3a7-4a52-85a7-98c5c25734e5 pmos_root_uuid=806f3de1-29b4-4b67-93e1-460d5f262db7 pmos_rootfsopts=defaults`.
   - Runs `selector/menu_pmos.c` (`/usr/bin/poco-boot-menu`) via `selector/pmos-dualboot-hook.sh` (`/hooks-cleanup/10-poco-dualboot.sh`):
     - **`postmarketOS` (`VolUp` or 5 s timeout):** continues straight to `switch_root` with **zero flash writes** to `boot`.
-    - **`Android` (`VolDn` or tap):** verifies `/sysroot/var/lib/poco/android_boot.img` (`67,108,864` bytes, SHA-256 `<your-android-boot-sha256>`), writes it to `PARTNAME=boot` with `conv=fsync`, verifies read-back SHA-256, and reboots into Android.
+    - **`Android` (`VolDn` or tap):** verifies `/sysroot/var/lib/poco/android_boot.img` (`67,108,864` bytes, SHA-256 matching `/sysroot/var/lib/poco/android_boot.sha256`), writes it to `PARTNAME=boot` with `conv=fsync`, verifies read-back SHA-256, and reboots into Android.
   - Previous non-menu native boot image: `pmos-native-boot.img` (`28,086,272` bytes, SHA-256 `ae4914818035c20b1dc9496f7fb0bb36aa456477952b7c2f0dfe37a0f4b8cdc4`).
 - **SD card (`/dev/mmcblk0`, native GPT — no exFAT / no loop image):**
   - `mmcblk0p1` → `/boot` (`ext2`, `LABEL=pmOS_boot`, `UUID=952d6053-a3a7-4a52-85a7-98c5c25734e5`, `503.6M` total, `74.1M` used, `403.9M` free, `16%`).
@@ -24,8 +24,8 @@
   - `docker 29.10.2`, `containerd`, `overlayfs`, `systemd` cgroup driver, **`CgroupVersion=2`**, **zero warnings**.
   - `nftables` (`1.1.7-r1`) + `nftables-systemd` installed and **enabled**; `/etc/nftables.d/51_docker.nft` loads on every boot.
   - Wi-Fi (`wlan0`, native `ath10k`) managed exclusively by **NetworkManager** (both `poco_display` and CLI use `nmcli`, preventing dual `wpa_supplicant` conflicts).
-  - Stable deterministic MAC (`<deterministic-mac>` via `bootmac@wlan.service`) locked by `/etc/NetworkManager/conf.d/10-poco-stable-mac.conf` (`wifi.scan-rand-mac-address=no`, `wifi.cloned-mac-address=preserve`).
-  - Last 2 SSIDs auto-connect with priority order (`<your-wifi-ssid>` priority `20`, `<backup-wifi-ssid>` priority `10`), synced between NetworkManager and `/var/lib/poco/wifi_saved.conf`. Verified `-36 dBm` link (`1.1–5.1 ms` gateway, `17.3–20.5 ms` `1.1.1.1`, `0%` loss); bridge container `ping 1.1.1.1` verified cold-boot: **2/2 received, 0% loss (`33.1–37.6 ms`)**.
+  - Stable deterministic MAC (via `bootmac@wlan.service`) locked by `/etc/NetworkManager/conf.d/10-poco-stable-mac.conf` (`wifi.scan-rand-mac-address=no`, `wifi.cloned-mac-address=preserve`).
+  - Last 2 SSIDs auto-connect with priority order (synced between NetworkManager and `/var/lib/poco/wifi_saved.conf`). Verified `-36 dBm` link (`1.1–5.1 ms` gateway, `17.3–20.5 ms` `1.1.1.1`, `0%` loss); bridge container `ping 1.1.1.1` verified cold-boot: **2/2 received, 0% loss (`33.1–37.6 ms`)**.
   - `poco_display`'s legacy Alpine `10.42.0.1` `apply_usb_failover()` is guarded by `is_alpine_usb_subnet()` so postmarketOS (`172.16.42.1/16`) never gets stray `lo` addresses or `usb0` `SNAT` rules.
 - **Dashboard (`poco_display`):**
   - Deployed SHA-256: `f671514f8759f48eafc78530c76eb14372a493ba7804d809d3161f6c0d3fdb13` (`poco-display.service` enabled, `After=plymouth-quit.service`).
@@ -42,16 +42,15 @@
   - Verified containers: **Home Assistant** (`:8123`, `HTTP 200`, `462 MiB` RAM, `0.00%` idle CPU, outbound HTTPS `200`) and **Kavita** (`:5000`, `healthy`, `HTTP 200`, `584 MiB` RAM, `2.80%` CPU); `3.4–3.5 GiB` host RAM available with both running, `22.0G` free on `/`.
   - Thermals: **`~39–44 °C`**.
 - **Off-device backups (not in Git):**
-  - Original SD personal data + boot images: `<off-device-backup>/SD` (`1.5G`, all 2,513 real files verified; `android_boot.img` `<your-android-boot-sha256>`).
-  - Full live postmarketOS backup: `<off-device-backup>/pmos_live_backup/` (`pmos_boot.tar.gz` `71M`, `pmos_root.tar.gz` `480M`, both `gzip -t` verified).
-  - Original Android boot backup on phone: `/var/lib/poco/android_boot.img` (`<your-android-boot-sha256>`).
+  - Keep verified off-device backups of personal SD data, `pmos_boot.tar.gz`/`pmos_root.tar.gz`, and your `64 MiB` Android `boot` partition (`android_boot.img`).
+  - Original Android boot backup on phone: `/var/lib/poco/android_boot.img` (checksum in `/var/lib/poco/android_boot.sha256`).
 - **Known note:** Magisk's `/data/adb/poco-dualboot` copy in Android still holds an older 4.9 selector image until updated from Android; after booting Android you can return to postmarketOS via Fastboot (`fastboot flash boot local/pmos/pmos-native-menu-boot.img`) until that Magisk copy is replaced.
 
 ## Access
 
-- **USB SSH:** `ssh root@172.16.42.1` (public-key auth, `PermitRootLogin prohibit-password`).
-- **Wi-Fi SSH:** `ssh root@<wlan0-ip>` (DHCP assigned by NetworkManager).
-- **Web dashboard:** `http://<wlan0-ip>/` (static Wi-Fi IP, ports `80`/`8080` allowed by `/etc/nftables.d/52_poco_dash.nft`) and `http://172.16.42.1/` (USB). Fresh installs default to **`admin` / `12345`** (saved in `/var/lib/poco/initial-web-password`); change it in **Stats → Account**.
+- **USB SSH:** `ssh root@172.16.42.1` (key-only: `PermitRootLogin prohibit-password`, `root` password locked) or `ssh user@172.16.42.1` (upstream Nura/pmOS default `147147` — change with `passwd`).
+- **Wi-Fi SSH:** `ssh root@<wlan0-ip>` (key-only) or `ssh user@<wlan0-ip>`.
+- **Web dashboard:** `http://<wlan0-ip>/` (ports `80`/`8080` allowed by `/etc/nftables.d/52_poco_dash.nft`) and `http://172.16.42.1/` (USB). Fresh installs default to **`admin` / `12345`** (saved in `/var/lib/poco/initial-web-password`); change it in **2 Stats → Change Password**.
 - **Portainer Agent:** `https://<wlan0-ip>:9001` (`portainer_agent` container, `--restart=always`).
 
 ## Key commits on `main`

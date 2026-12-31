@@ -1084,7 +1084,7 @@ static const char *effective_lan_ip(const struct app_state *app) {
 }
 
 static void load_last_lan_ip(struct app_state *app) {
-    snprintf(app->lan_ip_saved, sizeof(app->lan_ip_saved), "<wlan0-ip>");
+    app->lan_ip_saved[0] = '\0';
     FILE *f = fopen(LAST_LAN_IP_FILE, "r");
     if (!f) return;
     char buf[32] = {0};
@@ -1149,7 +1149,11 @@ static void apply_usb_failover(struct app_state *app, int enable) {
         app->usb_failover = 0;
         return;
     }
-    const char *ip = is_valid_ipv4(app->lan_ip_saved) ? app->lan_ip_saved : "<wlan0-ip>";
+    if (!is_valid_ipv4(app->lan_ip_saved)) {
+        app->usb_failover = 0;
+        return;
+    }
+    const char *ip = app->lan_ip_saved;
     char net24[32];
     snprintf(net24, sizeof(net24), "%s", ip);
     char *last_dot = strrchr(net24, '.');

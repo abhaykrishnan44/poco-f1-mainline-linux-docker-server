@@ -4,7 +4,7 @@ Read README.md and HANDOVER.md before changing build, boot, or recovery code.
 
 - Treat the phone as a live device. Inspect state over SSH (`root@172.16.42.1`) first and record checksums before any write.
 - Keep Android internal data and partition tables intact. Do not flash, repartition, format, or reboot without explicit user authorization for the specific operation.
-- Use verified SHA-256 checks before and after writing `/dev/disk/by-partlabel/boot`. Always preserve an off-device recovery copy of the original `64 MiB` Android boot image (`<your-android-boot-sha256>`).
+- Use verified SHA-256 checks before and after writing `/dev/disk/by-partlabel/boot`. Always preserve an off-device recovery copy of the original `64 MiB` Android boot image and its SHA-256 checksum.
 - Keep raw backups, private SSH keys, credentials, Wi-Fi settings, vendor binaries, and transcripts outside Git. Never commit files from `local/` or a phone dump.
 - On the active native **postmarketOS (`7.1.0-rc1-sdm845`)** setup:
   - Preserve `deviceinfo_flash_kernel_on_update="false"` in `/usr/share/deviceinfo/deviceinfo` so `apk` triggers do not overwrite `pmos-native-menu-boot.img`.

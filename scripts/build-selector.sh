@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 original=${1:?Usage: build-selector.sh /absolute/path/to/android-boot.img}
 original=$(cd "$(dirname "$original")" && pwd)/$(basename "$original")
-expected=<your-android-boot-sha256>
+expected=${ANDROID_BOOT_SHA256:?Set ANDROID_BOOT_SHA256 to your original 64 MiB Android boot.img SHA-256}
 [ "$(wc -c < "$original" | tr -d ' ')" = 67108864 ]
 [ "$(shasum -a 256 "$original" | awk '{print $1}')" = "$expected" ]
 [ "$(shasum -a 256 kernel/Image.gz | awk '{print $1}')" = 410ba18fe414e31773e3d1ecff25105a2eaa194d295da79830078f07d794a0be ]

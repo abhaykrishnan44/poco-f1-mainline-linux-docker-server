@@ -965,7 +965,7 @@ static const char *effective_lan_ip(const struct app_state *app) {
 }
 
 static void load_last_lan_ip(struct app_state *app) {
-    snprintf(app->lan_ip_saved, sizeof(app->lan_ip_saved), "<wlan0-ip>");
+    app->lan_ip_saved[0] = '\0';
     FILE *f = fopen(LAST_LAN_IP_FILE, "r");
     if (!f) return;
     char buf[32] = {0};
@@ -1020,7 +1020,11 @@ static int run_sh_wait(const char *cmd) {
 }
 
 static void apply_usb_failover(struct app_state *app, int enable) {
-    const char *ip = is_valid_ipv4(app->lan_ip_saved) ? app->lan_ip_saved : "<wlan0-ip>";
+    if (!is_valid_ipv4(app->lan_ip_saved)) {
+        app->usb_failover = 0;
+        return;
+    }
+    const char *ip = app->lan_ip_saved;
     char net24[32];
     snprintf(net24, sizeof(net24), "%s", ip);
     char *last_dot = strrchr(net24, '.');
@@ -3527,7 +3531,7 @@ static const char WEB_HTML[] =
 "function render(d){lastD=d;"
 "const bp=document.getElementById('batp');bp.textContent=d.bat.pct+'% '+(d.bat.status==='Not charging'?'BYP':(d.bat.status==='Charging'?'CHG':'BAT'));"
 "bp.className='pill '+(d.bat.status==='Not charging'||d.bat.status==='Charging'?'grn':'amb');"
-"const wp=document.getElementById('wifip');wp.textContent=d.wifi.connected?('CONNECTED '+d.wifi.ssid):(d.wifi.failover?('USB LAN '+(d.wifi.lan_ip||'<wlan0-ip>')):(d.wifi.disabled?'WIFI OFF':(d.conn_busy?'CONNECTING':'OFFLINE')));"
+"const wp=document.getElementById('wifip');wp.textContent=d.wifi.connected?('CONNECTED '+d.wifi.ssid):(d.wifi.failover?('USB LAN '+(d.wifi.lan_ip||d.wifi.usb_ip||'')):(d.wifi.disabled?'WIFI OFF':(d.conn_busy?'CONNECTING':'OFFLINE')));"
 "wp.className='pill '+(d.wifi.connected||d.wifi.failover?'grn':(d.wifi.disabled?'amb':(d.conn_busy?'blu':'')));"
 "document.getElementById('scrbtn').textContent='Screen: '+(d.screen_on?'ON':'OFF');"
 "document.getElementById('sub').textContent=d.sys.host+' | '+d.sys.time+'';"
@@ -3580,7 +3584,7 @@ static const char WEB_HTML[] =
 "<div><b>RAM /run tmpfs:</b> ${s.fs_run_used} / ${s.fs_run_tot} MB</div>"
 "<div><b>Network Mode:</b> ${d.wifi.connected?('Wi-Fi wlan0 ('+esc(d.wifi.ssid)+' '+esc(d.wifi.ip)+')'):(d.wifi.failover?('USB LAN ('+esc(d.wifi.lan_ip)+' via usb0)'):(d.wifi.disabled?'Wi-Fi OFF':'Disconnected'))}</div>"
 "<div><b>USB NCM (usb0):</b> 10.42.0.2 (${d.wifi.usb_carrier?'LINK UP':'NO CARRIER'})</div>"
-"<div><b>Services:</b> HA :8123 (${d.ha.port_up?'UP':'DOWN'}) | NetPulse <a class='btn blu' style='padding:2px 8px;font-size:12px' href='http://${esc(d.wifi.lan_ip||d.wifi.ip||location.hostname||'<wlan0-ip>')}:3000' target='_blank'>:3000</a> | Web :80</div></div></div>"
+"<div><b>Services:</b> HA :8123 (${d.ha.port_up?'UP':'DOWN'}) | NetPulse <a class='btn blu' style='padding:2px 8px;font-size:12px' href='http://${esc(d.wifi.lan_ip||d.wifi.ip||location.hostname||d.wifi.usb_ip||'')}:3000' target='_blank'>:3000</a> | Web :80</div></div></div>"
 "<div class='card'><h2>THERMAL SENSORS (${(s.therms||[]).length})</h2><div class='kv'>"
 "${(s.therms||[]).map(t=>`<div><b>${esc(t.name)}:</b> <span class='${t.c>=60?'red-t':(t.c>=45?'amb-t':'grn-t')}'>${t.c.toFixed(1)} °C</span></div>`).join('')||'<div class=mut>No sensors</div>'}"
 "</div></div>`}"
@@ -3611,7 +3615,7 @@ static const char WEB_HTML[] =
 "const up=c.name==='homeassistant'?'HOME ASSISTANT':c.name.toUpperCase();"
 "const run=c.state==='running';"
 "const hdr=run?(c.port?(c.port_up?`${up} ONLINE (:${c.port})`:`${up} STARTING (:${c.port})`):`${up} RUNNING`):`${up} STOPPED`;"
-"const lanHost=d.wifi.lan_ip||d.wifi.ip||'<wlan0-ip>';"
+"const lanHost=d.wifi.lan_ip||d.wifi.ip||location.hostname||d.wifi.usb_ip||'';"
 "const lanUrl=c.port?('http://'+lanHost+':'+c.port):'';"
 "const usbUrl=(c.port&&location.hostname==='10.42.0.2')?('http://10.42.0.2:'+c.port):'';"
 "let cfg='';"

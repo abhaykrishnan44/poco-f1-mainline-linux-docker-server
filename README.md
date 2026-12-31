@@ -30,7 +30,7 @@ Choose whichever setup fits your phone:
 - **Mandatory off-device backups:** Always save a verified backup of your personal files and your stock/current `64 MiB` Android `boot` partition (`android_boot.img`), and consider backing up `efs`/`persist` in TWRP **off the phone** before proceeding.
 - **Warranty & Android features:** Unlocking the bootloader voids manufacturer warranty and can affect Widevine, banking apps, or Play Integrity on Android.
 - **24/7 battery & thermal safety:** Repurposing a smartphone as an always-on server stresses the lithium-ion battery and SoC. Even with the built-in `50–66%` charge cap, place the phone on a non-flammable surface with airflow, never cover it, check battery health regularly for swelling, and disconnect it immediately if it swells or overheats.
-- **Security warning:** Fresh installs ship with default web dashboard credentials **`admin` / `12345`**. Change the password immediately under **Stats → Account**, set your **Portainer CE** admin password right after first boot, and **do not** expose port `80`, `8080`, `9000`, `9001`, or `9443` directly to the public internet without a VPN or reverse proxy.
+- **Security warning:** Fresh installs ship with default web dashboard credentials **`admin` / `12345`**. Change the password immediately under **2 Stats → Change Password**, set your **Portainer CE** admin password right after first boot, and **do not** expose port `80`, `8080`, `9000`, `9001`, or `9443` directly to the public internet without a VPN or reverse proxy.
 - **No warranty:** This project is provided **"as is"**, without warranty of any kind. The authors and contributors are not responsible for bricked devices, damaged SD cards, battery damage, or lost data.
 
 ---
@@ -51,9 +51,16 @@ Download **`poco-f1-pmos-installer-twrp.zip`** from [GitHub Releases](https://gi
    - **Step 3 — Confirm before erasing:**
      - **Volume UP** → Confirm & Install.
      - **Volume DOWN** → Cancel safely (no changes made).
-4. Reboot. Connect Wi-Fi on the touchscreen **Wi-Fi** tab and open:
-   - **Web Dashboard:** `http://<phone-ip>/` (or `:8080`) — default login **`admin` / `12345`** *(change it under **Stats → Account** immediately!)*
-   - **Portainer CE** *(if selected)*: `https://<phone-ip>:9443` (or `http://<phone-ip>:9000`) — complete initial admin setup right away.
+4. Reboot. Connect Wi-Fi on the touchscreen **Wi-Fi** tab and open the web dashboard (`http://<phone-ip>/` or `:8080`) or connect over SSH (`172.16.42.1` via USB or `<phone-ip>` via Wi-Fi).
+
+### Default Logins (Change Immediately!)
+
+| Service | Address | Username | Password | Notes |
+|---|---|---|---|---|
+| **Web Dashboard** | `http://<phone-ip>/` (or `:8080`) | `admin` | `12345` | Change under **2 Stats → Change Password** |
+| **SSH (`user`)** | `ssh user@172.16.42.1` | `user` | `147147` *(upstream Nura/pmOS default)* | Run `passwd` after first login |
+| **SSH (`root`)** | `ssh root@172.16.42.1` | `root` | *None (SSH key only)* | `PermitRootLogin prohibit-password`; add your key to `/root/.ssh/authorized_keys` |
+| **Portainer CE** *(if enabled)* | `https://<phone-ip>:9443` (or `:9000`) | *(created on first visit)* | *(set on first visit)* | Complete initial setup promptly |
 
 ---
 
@@ -115,7 +122,7 @@ Best if you want a dedicated, always-on POCO F1 home server using internal stora
 
 ### After first boot (Option 1)
 - Connect Wi-Fi on the touchscreen **Wi-Fi** tab (or run `nmcli dev wifi connect "YOUR_WIFI" password "YOUR_PASS"`).
-- Open the web dashboard at `http://<phone-ip>/` (or `:8080`). Default login: **`admin` / `12345`** (change it under **Stats → Account** after first login).
+- Open the web dashboard at `http://<phone-ip>/` (or `:8080`). Default login: **`admin` / `12345`** (change it under **2 Stats → Change Password** after first login).
 - To go back to Android later, flash an official Android ROM/boot image via Fastboot.
 
 ---
@@ -189,7 +196,7 @@ Best if you want to keep Android intact on internal storage and boot postmarketO
   - **`Android` / `Volume Down`:** verifies and flashes `/var/lib/poco/android_boot.img`, then reboots into Android.
 - Connect via USB SSH (`ssh root@172.16.42.1`).
 - Connect Wi-Fi on the touchscreen **Wi-Fi** tab (auto-connects last 2 SSIDs via NetworkManager).
-- Open the web dashboard at `http://<phone-ip>/` or `:8080` (default login: **`admin` / `12345`**; change it under **Stats → Account**).
+- Open the web dashboard at `http://<phone-ip>/` or `:8080` (default login: **`admin` / `12345`**; change it under **2 Stats → Change Password**).
 - Optional: run `sh setup-pmos.sh --install-portainer` (Portainer CE on `:9443` / `:9000`) or `docker run -d -p 9001:9001 --name portainer_agent --restart=always -v /var/run/docker.sock:/var/run/docker.sock -v /var/lib/docker/volumes:/var/lib/docker/volumes -v /:/host portainer/agent:latest` to manage it from an existing Portainer server.
 - **Returning / switching from Android:** install `poco-dualboot-switcher.apk` (uses Magisk `su` + `/data/adb/poco-dualboot/` to reboot straight to Android bypassing the 5 s menu, reboot to postmarketOS, or toggle auto-rearm), or hold **Power + Volume Down** for Fastboot and flash `local/pmos-dualboot.img`.
 

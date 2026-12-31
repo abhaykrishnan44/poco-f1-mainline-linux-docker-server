@@ -2,7 +2,7 @@
 # Magisk late-start service. Re-arm the selector after Android has booted.
 # Disable by removing this file from /data/adb/service.d.
 BASE=/data/adb/poco-dualboot
-ANDROID=<your-android-boot-sha256>
+ANDROID=__ANDROID_SHA__
 SELECTOR=__SELECTOR_SHA__
 BOOT=/dev/block/by-name/boot
 [ "$(id -u)" = 0 ] && [ "$(getprop ro.product.device)" = beryllium ] || exit 1
